@@ -1,0 +1,14 @@
+
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      HARCH_API_KEYS: "${HARCH_API_KEYS:-}"
+      HARCH_UPSTREAM_URL: "${HARCH_UPSTREAM_URL:-}"
+      HARCH_UPSTREAM_TOKEN: "${HARCH_UPSTREAM_TOKEN:-}"
+      HARCH_RATE_LIMIT: "${HARCH_RATE_LIMIT:-5}"
+      HARCH_RATE_BURST: "${HARCH_RATE_BURST:-20}"
