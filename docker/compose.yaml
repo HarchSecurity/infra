@@ -12,3 +12,10 @@ services:
       HARCH_UPSTREAM_TOKEN: "${HARCH_UPSTREAM_TOKEN:-}"
       HARCH_RATE_LIMIT: "${HARCH_RATE_LIMIT:-5}"
       HARCH_RATE_BURST: "${HARCH_RATE_BURST:-20}"
+      HARCH_WM_SECRET: "${HARCH_WM_SECRET:-}"
+      HARCH_AUDIT_PATH: "/var/log/harch/audit.jsonl"
+    volumes:
+      - gateway-logs:/var/log/harch
+
+volumes:
+  gateway-logs:

@@ -26,7 +26,11 @@ from lib import (
     validate_body,
 )
 
+from gateway.trace import AuditLog, mark_response
+
 ALLOWED_ORIGIN = os.environ.get("HARCH_ALLOWED_ORIGIN", "https://harchsecurity.tech")
+
+AUDIT = AuditLog(os.environ.get("HARCH_AUDIT_PATH") or None)
 
 
 class handler(BaseHTTPRequestHandler):  # noqa: N801 - Vercel expects lowercase
@@ -77,6 +81,7 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 - Vercel expects lowercase
         if not check_auth(auth):
             self._send(401, {"error": "invalid or missing bearer key"})
             return
+        api_key = auth[7:].strip()
         try:
             length = int(self.headers.get("Content-Length", "0"))
             data = json.loads(self.rfile.read(length) or b"{}")
@@ -87,7 +92,7 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 - Vercel expects lowercase
         if not ok:
             self._send(400, {"error": error})
             return
-        if not check_rate(auth[7:].strip()):
+        if not check_rate(api_key):
             self._send(429, {"error": "rate limit exceeded"})
             return
         if not UPSTREAM_URL:
@@ -102,8 +107,19 @@ class handler(BaseHTTPRequestHandler):  # noqa: N801 - Vercel expects lowercase
                      "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=55) as r:
-                self._send(200, json.loads(r.read()))
+                payload = json.loads(r.read())
+                # proprietary-model tracing: every served response carries
+                # an invisible per-customer watermark (leak attribution)
+                content = ((payload.get("choices") or [{}])[0]
+                           .get("message", {}).get("content"))
+                if isinstance(content, str):
+                    payload["choices"][0]["message"]["content"] = (
+                        mark_response(content, api_key))
+                AUDIT.record(api_key, norm["model"], "ok")
+                self._send(200, payload)
         except urllib.error.HTTPError as e:
+            AUDIT.record(api_key, norm["model"], "upstream_error")
             self._send(502, {"error": f"upstream error ({e.code})"})
         except (urllib.error.URLError, TimeoutError):
+            AUDIT.record(api_key, norm["model"], "upstream_error")
             self._send(504, {"error": "upstream timeout"})

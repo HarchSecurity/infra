@@ -2,6 +2,7 @@
 """Self-host gateway (FastAPI) — same behavior as the Vercel function."""
 from __future__ import annotations
 
+import json
 import os
 import urllib.error
 import urllib.request
@@ -10,6 +11,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from gateway.ratelimit import RateLimiter
+from gateway.trace import AuditLog, mark_response
 
 API_KEYS = tuple(k.strip() for k in
                  os.environ.get("HARCH_API_KEYS", "").split(",") if k.strip())
@@ -21,6 +23,7 @@ MODELS = ("harch-zero-v0.1", "harch-pentest-v0.1", "harch-whitebox-v0.1",
 app = FastAPI(title="harch-inference-gateway", version="0.1.0")
 limiter = RateLimiter(rate=float(os.environ.get("HARCH_RATE_LIMIT", "5")),
                       capacity=float(os.environ.get("HARCH_RATE_BURST", "20")))
+audit = AuditLog(os.environ.get("HARCH_AUDIT_PATH") or None)
 
 
 @app.get("/health")
@@ -58,14 +61,25 @@ async def completions(request: Request):
                             content={"error": "upstream not configured yet"})
     req = urllib.request.Request(
         UPSTREAM_URL + "/v1/chat/completions",
-        data=__import__("json").dumps(data).encode(),
+        data=json.dumps(data).encode(),
         headers={"Authorization": f"Bearer {UPSTREAM_TOKEN}",
                  "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=55) as r:
-            return Response(content=r.read(), media_type="application/json")
+            payload = json.loads(r.read())
+            # proprietary-model tracing: watermark every served response
+            content = ((payload.get("choices") or [{}])[0]
+                       .get("message", {}).get("content"))
+            if isinstance(content, str):
+                payload["choices"][0]["message"]["content"] = (
+                    mark_response(content, key))
+            audit.record(key, model, "ok")
+            return Response(content=json.dumps(payload),
+                            media_type="application/json")
     except urllib.error.HTTPError as e:
+        audit.record(key, model, "upstream_error")
         return JSONResponse(status_code=502,
                             content={"error": f"upstream error ({e.code})"})
     except (urllib.error.URLError, TimeoutError):
+        audit.record(key, model, "upstream_error")
         return JSONResponse(status_code=504, content={"error": "upstream timeout"})
