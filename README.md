@@ -77,3 +77,4 @@ docker compose -f docker/compose.yaml up --build
 - The gateway never logs request payloads or keys (logging is disabled on the handler).
 - Auth is constant-time; rate limits are per-key (keys are hashed in memory).
 - The gateway is fail-closed: no keys configured -> no completions.
+# branch-protection verification marker 00:44:04
